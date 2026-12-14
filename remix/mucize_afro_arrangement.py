@@ -1,144 +1,201 @@
 #!/usr/bin/env python3
-"""Mucize - Afro Pop remix arrangement (Eb minor, 89.1 BPM) as one multi-track MIDI file."""
+"""Mucize - Afro Pop remix: multi-track MIDI that follows the song's own chords, sections and tempo.
+
+Usage: mucize_afro_arrangement.py analysis.json out.mid
+analysis.json holds smoothed beat times, downbeat beat-indices and one (root_pc, quality) per half bar.
+MIDI bar 1 is an empty pre-roll; song bar k lands on MIDI bar k+2. The vocal must be padded by
+PREROLL_PAD seconds (printed) so its first downbeat falls on MIDI bar 2.
+"""
+import json
+import random
 import sys
+
 from midiutil import MIDIFile
 
-BPM = 89.1
+random.seed(7)
 S = 0.25
+SWING = 0.035  # late off-16ths, in beats
 
-# i - iv - VI - v in Eb minor: Ebm9, Abm9, Bmaj7 (Cb), Bbm7
-ROOTS = [39, 32, 35, 34]  # Eb2, Ab1, B1, Bb1
-SEVENTHS = [10, 10, 11, 10]  # Bmaj7 needs a major 7th to stay in Eb minor
-CHORDS = [
-    [63, 66, 70, 65],  # Ebm9: Eb Gb Bb F
-    [56, 59, 63, 58],  # Abm9: Ab Cb Eb Bb
-    [59, 63, 66, 70],  # Bmaj7: B Eb Gb Bb
-    [58, 61, 65, 68],  # Bbm7: Bb Db F Ab
-]
-PENTA = [63, 66, 68, 70, 73, 75, 78]  # Eb minor pentatonic
-
-# (bars, name, layers); edited later to follow the vocal's sections
-DEFAULT_SECTIONS = [
-    (4,  "intro",  {"pad", "guitar", "shaker"}),
-    (4,  "intro2", {"pad", "guitar", "drums_light", "bass", "lead"}),
-    (16, "verse",  {"drums_light", "bass", "keys", "guitar"}),
-    (8,  "build",  {"drums", "bass", "keys", "guitar", "pad"}),
-    (16, "chorus", {"drums", "bass", "keys", "guitar", "pad", "lead_fill"}),
-    (8,  "break",  {"pad", "keys", "shaker"}),
-    (16, "verse2", {"drums_light", "bass", "keys", "guitar"}),
-    (16, "chorus2", {"drums", "bass", "keys", "guitar", "pad", "lead_fill"}),
-    (8,  "outro",  {"pad", "guitar", "shaker"}),
+# (first song bar, last song bar, layers)
+SECTIONS = [
+    (0, 3, {"pad", "guitar", "shaker"}),
+    (4, 10, {"pad", "guitar", "drums_light", "bass", "lead"}),
+    (11, 11, {"pad", "shaker"}),
+    (12, 22, {"drums_light", "bass", "keys", "guitar"}),
+    (23, 32, {"drums_light", "bass", "keys", "guitar", "pad"}),
+    (33, 33, {"pad"}),
+    (34, 36, {"drums", "bass", "keys", "guitar", "pad"}),
+    (37, 38, {"pad", "keys", "shaker", "bass"}),
+    (39, 48, {"drums", "bass", "keys", "guitar", "pad", "lead_fill"}),
+    (49, 49, {"drums_light", "bass", "keys"}),
+    (50, 55, {"drums_light", "bass", "guitar", "pad", "lead"}),
+    (56, 61, {"drums", "bass", "keys", "guitar", "pad", "lead"}),
+    (62, 62, {"pad"}),
+    (63, 67, {"drums_light", "bass", "keys", "guitar"}),
+    (68, 72, {"drums_light", "bass", "keys", "guitar", "pad"}),
+    (73, 73, {"pad"}),
+    (74, 76, {"drums", "bass", "keys", "guitar", "pad"}),
+    (77, 78, {"pad", "keys", "shaker", "bass"}),
+    (79, 87, {"drums", "bass", "keys", "guitar", "pad", "lead_fill"}),
+    (88, 89, {"drums_light", "bass", "keys", "pad"}),
+    (90, 100, {"drums", "bass", "keys", "guitar", "pad", "lead_fill"}),
+    (101, 102, {"pad", "guitar"}),
 ]
 
 TRACKS = ["Afro Drums", "Afro Bass", "Keys (Rhodes)", "Highlife Guitar", "Marimba Lead", "Pad"]
 DR, BA, KE, GU, LE, PA = range(6)
 KICK, RIM, CLAP, CHH, OHH, CRASH, HICONGA, LOCONGA, SHAKER, BONGO = 36, 37, 39, 42, 46, 49, 63, 64, 70, 60
+PENTA = [63, 66, 68, 70, 73, 75, 78]  # Eb minor pentatonic: no C/Cb/D, safe over the song's mixed chords
 
 
-def drum(m, pitch, t, vel):
-    m.addNote(DR, 9, pitch, t, 0.12, vel)
+def shape(root, qual):
+    if qual == "m":
+        return [root, root + 3, root + 7, root + 10]
+    if root % 12 == 10:  # Bb major (V): keep plain, its D clashes with added colour notes
+        return [root, root + 4, root + 7, root + 12]
+    return [root, root + 4, root + 7, root + 14]
 
 
-def bar_drums(m, b, full, light):
-    if full or light:
-        for pos, vel in [(0, 118), (1.75, 80), (2, 112), (2.75, 90)]:
-            drum(m, KICK, b + pos, vel)
-        for pos in (1, 3):
-            drum(m, CLAP, b + pos, 105 if full else 85)
-        for i in (3, 6, 10, 14):  # 3-3-2 rim
-            drum(m, RIM, b + i * S, 82)
-        for i in (0, 3, 6, 8, 11, 14):
-            drum(m, HICONGA, b + i * S, 78 + (i % 3) * 6)
-        for i in (2, 10):
-            drum(m, LOCONGA, b + i * S, 84)
-    if full:
-        for i in range(8):
-            drum(m, CHH, b + i * 0.5 + 0.25, 70)
-        drum(m, OHH, b + 3.5, 78)
-        for i in (5, 13):
-            drum(m, BONGO, b + i * S, 72)
+def voice(pcs_template, prev, lo=55, hi=74):
+    pcs = sorted({p % 12 for p in pcs_template})
+    best = None
+    for first in pcs:
+        order = sorted(pcs, key=lambda p: (p - first) % 12)
+        for start in range(lo, lo + 12):
+            if start % 12 != order[0]:
+                continue
+            notes = [start]
+            for pc in order[1:]:
+                n = notes[-1] + 1
+                while n % 12 != pc:
+                    n += 1
+                notes.append(n)
+            if len(notes) < 4:
+                notes.append(notes[0] + 12)
+            if notes[-1] > hi:
+                continue
+            cost = sum(abs(a - b) for a, b in zip(notes, prev)) if prev else abs(notes[0] - 60)
+            if best is None or cost < best[0]:
+                best = (cost, notes)
+    return best[1]
 
 
-def bar_shaker(m, b):
-    for i in range(16):
-        drum(m, SHAKER, b + i * S, 92 if i % 4 == 2 else (74 if i % 2 else 58))
+def hum(v, spread=6):
+    return max(1, min(127, v + random.randint(-spread, spread)))
 
 
-def bar_bass(m, b, ci):
-    r = ROOTS[ci]
-    for pos, note, vel, dur in [(0, r, 108, 0.6), (0.75, r, 80, 0.2), (1.5, r + 12, 88, 0.3),
-                                (2.0, r, 100, 0.45), (2.75, r + 7, 86, 0.25), (3.5, r + SEVENTHS[ci], 82, 0.4)]:
-        m.addNote(BA, 0, note, b + pos, dur, vel)
+def swing(i):
+    return SWING if i % 2 else 0.0
 
 
-def bar_keys(m, b, ci):
-    for pos in (0.5, 1.75, 2.5, 3.25):
-        for n in CHORDS[ci]:
-            m.addNote(KE, 1, n, b + pos, 0.3, 82 if pos == 0.5 else 72)
+def build(analysis, out_path):
+    beats, downs, chords = analysis["beats"], analysis["downbeats"], analysis["chords"]
+    nbars_song = len(downs)
+    last_bar = max(e for _, e, _ in SECTIONS)
+    beat0 = (beats[downs[1]] - beats[downs[0]]) / 4
+    pad = 4 * beat0 - beats[downs[0]]
 
-
-def bar_guitar(m, b, ci):
-    tones = sorted(n + 12 for n in CHORDS[ci])
-    order = [0, 2, 1, 3, 2, 1, 3, 2]
-    for i, k in enumerate(order):
-        m.addNote(GU, 2, tones[k], b + i * 0.5 + 0.25, 0.2, 76 if i % 2 else 66)
-
-
-def bar_pad(m, b, ci):
-    for n in CHORDS[ci]:
-        m.addNote(PA, 3, n - 12, b, 3.95, 58)
-
-
-LEAD_RIFF = [(0, 6, 0.5), (0.5, 5, 0.25), (0.75, 3, 0.5), (1.5, 2, 0.25), (1.75, 3, 0.75),
-             (2.75, 1, 0.25), (3, 0, 0.75)]
-
-
-def bar_lead(m, b, fill_only, bar_in_section):
-    if fill_only and bar_in_section % 4 != 3:
-        return
-    start = 2 if fill_only else 0
-    for pos, idx, dur in LEAD_RIFF:
-        if pos >= start:
-            m.addNote(LE, 4, PENTA[idx], b + pos, dur, 84)
-
-
-def build(sections, out_path):
-    m = MIDIFile(len(TRACKS), file_format=1)
+    m = MIDIFile(len(TRACKS), file_format=1, adjust_origin=False)
     for t, name in enumerate(TRACKS):
         m.addTrackName(t, 0, name)
-    m.addTempo(0, 0, BPM)
     m.addTimeSignature(0, 0, 4, 2, 24)
-    for ch, prog in [(0, 33), (1, 4), (2, 24), (3, 88), (4, 12)]:
-        m.addProgramChange([BA, KE, GU, PA, LE][ch], ch, 0, prog)
 
-    bar = 0
-    for nbars, name, layers in sections:
-        if bar > 0 and {"drums", "drums_light"} & layers:
-            drum(m, CRASH, bar * 4, 96)
-        for k in range(nbars):
-            b = (bar + k) * 4
-            ci = (bar + k) % 4
-            bar_drums(m, b, "drums" in layers, "drums_light" in layers)
-            if "shaker" in layers or "drums" in layers or "drums_light" in layers:
-                bar_shaker(m, b)
-            if "bass" in layers:
-                bar_bass(m, b, ci)
-            if "keys" in layers:
-                bar_keys(m, b, ci)
-            if "guitar" in layers:
-                bar_guitar(m, b, ci)
-            if "pad" in layers:
-                bar_pad(m, b, ci)
-            if "lead" in layers or "lead_fill" in layers:
-                bar_lead(m, b, "lead_fill" in layers, k)
-        bar += nbars
+    # tempo map: pre-roll bar, then each song bar squeezed/stretched to exactly 4 MIDI beats
+    m.addTempo(0, 0, 60 / beat0)
+    last = 60 / beat0
+    for k in range(last_bar + 1):
+        if k + 1 < nbars_song:
+            dur = beats[downs[k + 1]] - beats[downs[k]]
+        else:
+            dur = 4 * beat0
+        bpm = 240 / dur
+        if abs(bpm - last) > 0.005:
+            m.addTempo(0, 4 + 4 * k, bpm)
+            last = bpm
+
+    def chord_at(k, half):
+        idx = min(2 * k + half, len(chords) - 1)
+        return chords[idx]
+
+    def d(pitch, t, vel, dur=0.12):
+        m.addNote(DR, 9, pitch, t, dur, hum(vel))
+
+    prev_voicing = None
+    layers_by_bar = {}
+    for a, e, layers in SECTIONS:
+        for k in range(a, e + 1):
+            layers_by_bar[k] = layers
+
+    for k in range(last_bar + 1):
+        L = layers_by_bar[k]
+        b = 4 + 4 * k
+        full, light = "drums" in L, "drums_light" in L
+        nxt = layers_by_bar.get(k + 1, set())
+        starts_section = k == 0 or layers_by_bar.get(k - 1) is not L
+
+        if starts_section and (full or light) and k > 0:
+            d(CRASH, b, 100, 1.0)
+        if full or light:
+            for pos, vel in [(0, 118), (1.75, 78), (2, 110), (2.75, 92)]:
+                d(KICK, b + pos, vel)
+            for pos in (1, 3):
+                d(CLAP, b + pos, 106 if full else 86)
+            for i in (3, 6, 10, 14):
+                d(RIM, b + i * S + swing(i), 80)
+            for i in (0, 3, 6, 8, 11, 14):
+                d(HICONGA, b + i * S + swing(i), 76 + (i % 3) * 6, 0.08)
+            for i in (2, 10):
+                d(LOCONGA, b + i * S, 86, 0.08)
+        if full:
+            for i in range(8):
+                d(CHH, b + i * 0.5 + 0.25 + SWING, 68)
+            d(OHH, b + 3.5 + SWING, 76, 0.3)
+            for i in (5, 13):
+                d(BONGO, b + i * S + swing(i), 72)
+        if (full or light or "shaker" in L):
+            for i in range(16):
+                d(SHAKER, b + i * S + swing(i), 92 if i % 4 == 2 else (72 if i % 2 else 56), 0.05)
+        if "drums" in nxt and not full and (light or "pad" in L):
+            for i in range(8, 16):
+                d(HICONGA if i % 2 else LOCONGA, b + i * S, 70 + i * 3, 0.08)
+
+        for half in (0, 1):
+            root, qual = chord_at(k, half)
+            hb = b + 2 * half
+            if "bass" in L:
+                r = 31 + (root - 31) % 12  # G1..F#2
+                pattern = [(0, r, 108, 0.6), (0.75, r, 80, 0.2), (1.5, r + 12, 88, 0.3)] if half == 0 else \
+                          [(0, r, 100, 0.45), (0.75, r + 7, 86, 0.25), (1.5, r + 12, 82, 0.4)]
+                for pos, note, vel, dur in pattern:
+                    m.addNote(BA, 0, note, hb + pos, dur, hum(vel, 4))
+            v = voice(shape(root, qual), prev_voicing)
+            prev_voicing = v
+            if "keys" in L:
+                for pos in ((0.5, 1.75) if half == 0 else (0.5, 1.25)):
+                    for n in v:
+                        m.addNote(KE, 1, n, hb + pos, 0.3, hum(80 if pos == 0.5 else 70, 4))
+            if "guitar" in L:
+                tones = [n + 12 for n in v]
+                for i, ti in enumerate([0, 2, 1, 3]):
+                    m.addNote(GU, 2, tones[ti], hb + i * 0.5 + 0.25 + SWING * 0.5, 0.2, hum(74 if i % 2 else 64))
+            if "pad" in L:
+                for n in v:
+                    m.addNote(PA, 3, n - 12, hb, 1.95, 56)
+
+        if "lead" in L or ("lead_fill" in L and k % 4 == 3):
+            riff = [(0, 6, 0.5), (0.5, 5, 0.25), (0.75, 3, 0.5), (1.5, 2, 0.25), (1.75, 3, 0.75),
+                    (2.75, 1, 0.25), (3, 0, 0.75)]
+            start = 2 if "lead" not in L else 0
+            for pos, idx, dur in riff:
+                if pos >= start:
+                    m.addNote(LE, 4, PENTA[idx], b + pos, dur, hum(84))
 
     with open(out_path, "wb") as f:
         m.writeFile(f)
-    return bar
+    return pad, last_bar + 2
 
 
 if __name__ == "__main__":
-    out = sys.argv[1] if len(sys.argv) > 1 else "Mucize_AfroPop_Arrangement.mid"
-    total = build(DEFAULT_SECTIONS, out)
-    print(f"{out}: {total} bars, {total * 4 * 60 / BPM:.1f} s at {BPM} BPM")
+    analysis = json.load(open(sys.argv[1]))
+    pad, bars = build(analysis, sys.argv[2])
+    print(f"{sys.argv[2]}: {bars} MIDI bars, PREROLL_PAD={pad:.4f}s")

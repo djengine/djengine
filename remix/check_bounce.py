@@ -41,7 +41,7 @@ offs = np.array(offs) * 1000
 print("kick onset offset ms: median %.1f  p10 %.1f  p90 %.1f"
       % (np.median(offs), np.percentile(offs, 10), np.percentile(offs, 90)))
 
-for start in [50, 100, 150, 200, 250, 300]:
+for start in range(50, int(len(voc) / sr) - 8, 50):
     a = mono[int(start * sr):int((start + 8) * sr)]
     b = voc[int(start * sr):int((start + 8) * sr)]
     if np.abs(b).max() < 1e-3:

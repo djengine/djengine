@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Mucize - Afro Pop remix: multi-track MIDI that follows the song's own chords, sections and tempo.
 
-Usage: mucize_afro_arrangement.py analysis.json out.mid
+Usage: mucize_afro_arrangement.py analysis.json out.mid [target_bpm]
 analysis.json holds smoothed beat times, downbeat beat-indices and one (root_pc, quality) per half bar.
 Extended mix: negative song bars are a DJ intro, bars past the song an outro. MIDI bar 1 is the first
 intro bar; the vocal must be padded by PREROLL_PAD seconds (printed) to line up.
+With target_bpm the whole tempo map is scaled so the song's main tempo becomes target_bpm; the vocal must
+then be time-stretched by VOCAL_SPEED (printed, >1 is faster) before padding.
 """
 import json
 import random
@@ -96,14 +98,15 @@ def swing(i):
     return SWING if i % 2 else 0.0
 
 
-def build(analysis, out_path):
+def build(analysis, out_path, target_bpm=None):
     beats, downs, chords = analysis["beats"], analysis["downbeats"], analysis["chords"]
     nbars_song = len(downs)
     first_bar = min(a for a, _, _ in SECTIONS)
     last_bar = max(e for _, e, _ in SECTIONS)
     offset = -first_bar
     beat0 = (beats[downs[1]] - beats[downs[0]]) / 4
-    pad = 4 * offset * beat0 - beats[downs[0]]
+    scale = target_bpm * beat0 / 60 if target_bpm else 1.0  # every tempo is multiplied by this
+    pad = (4 * offset * beat0 - beats[downs[0]]) / scale
 
     m = MIDIFile(len(TRACKS), file_format=1, adjust_origin=False)
     for t, name in enumerate(TRACKS):
@@ -117,14 +120,14 @@ def build(analysis, out_path):
         m.addControllerEvent(trk, ch, 0, 10, pan)
 
     # tempo map: intro at the song's tempo, then each song bar squeezed/stretched to exactly 4 MIDI beats
-    m.addTempo(0, 0, 60 / beat0)
-    last = 60 / beat0
+    m.addTempo(0, 0, 60 / beat0 * scale)
+    last = 60 / beat0 * scale
     for k in range(0, last_bar + 1):
         if k + 1 < nbars_song:
             dur = beats[downs[k + 1]] - beats[downs[k]]
         else:
             dur = 4 * beat0
-        bpm = 240 / dur
+        bpm = 240 / dur * scale
         if abs(bpm - last) > 0.005:
             m.addTempo(0, 4 * (k + offset), bpm)
             last = bpm
@@ -209,10 +212,11 @@ def build(analysis, out_path):
 
     with open(out_path, "wb") as f:
         m.writeFile(f)
-    return pad, last_bar + offset + 1
+    return pad, last_bar + offset + 1, scale
 
 
 if __name__ == "__main__":
     analysis = json.load(open(sys.argv[1]))
-    pad, bars = build(analysis, sys.argv[2])
-    print(f"{sys.argv[2]}: {bars} MIDI bars, PREROLL_PAD={pad:.4f}s")
+    target = float(sys.argv[3]) if len(sys.argv) > 3 else None
+    pad, bars, scale = build(analysis, sys.argv[2], target)
+    print(f"{sys.argv[2]}: {bars} MIDI bars, PREROLL_PAD={pad:.4f}s, VOCAL_SPEED={scale:.6f}")

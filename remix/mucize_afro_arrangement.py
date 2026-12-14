@@ -50,7 +50,9 @@ CHORUS_LOOP = 34  # song bar where the 8-bar chorus progression starts; reused o
 
 TRACKS = ["Afro Drums", "Afro Bass", "Keys (Rhodes)", "Highlife Guitar", "Marimba Lead", "Pad"]
 DR, BA, KE, GU, LE, PA = range(6)
-KICK, RIM, CLAP, CHH, OHH, CRASH, HICONGA, LOCONGA, SHAKER, BONGO = 36, 37, 39, 42, 46, 49, 63, 64, 70, 60
+# Pad notes of Logic's "Deep Bass House" Drum Machine Designer kit (installed, has congas and shakers).
+# Bongo has no pad in that kit, so the woodblock pad plays that part.
+KICK, RIM, CLAP, CHH, OHH, CRASH, HICONGA, LOCONGA, SHAKER, BONGO = 36, 37, 39, 42, 46, 49, 45, 43, 54, 56
 PENTA = [63, 66, 68, 70, 73, 75, 78]  # Eb minor pentatonic: no C/Cb/D, safe over the song's mixed chords
 
 
@@ -107,9 +109,10 @@ def build(analysis, out_path):
     for t, name in enumerate(TRACKS):
         m.addTrackName(t, 0, name)
     m.addTimeSignature(0, 0, 4, 2, 24)
-    # starting mix: (track, channel, volume CC7, pan CC10); vocal sits on top at unity gain
-    for trk, ch, vol, pan in [(DR, 9, 104, 64), (BA, 0, 98, 64), (KE, 1, 76, 82),
-                              (GU, 2, 70, 42), (LE, 4, 72, 76), (PA, 3, 58, 64)]:
+    # starting mix: (track, channel, volume CC7, pan CC10). Levels were set from a bounce check:
+    # at the first values the vocal sat 12-20 dB under the band, the bass and kick most of all.
+    for trk, ch, vol, pan in [(DR, 9, 62, 64), (BA, 0, 49, 64), (KE, 1, 46, 82),
+                              (GU, 2, 42, 42), (LE, 4, 44, 76), (PA, 3, 35, 64)]:
         m.addControllerEvent(trk, ch, 0, 7, vol)
         m.addControllerEvent(trk, ch, 0, 10, pan)
 

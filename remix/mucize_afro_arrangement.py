@@ -49,6 +49,10 @@ SECTIONS = [
     (125, 126, {"pad", "guitar"}),
 ]
 CHORUS_LOOP = 34  # song bar where the 8-bar chorus progression starts; reused outside the song
+# (song bar, half) where the singer holds the third the chord does not have (D over Bbm, Cb over Ab, ...),
+# from scan_thirds.py. Keys, guitar and pad drop the clashing chord tones there and keep root and fifth.
+OPEN_THIRDS = {(1, 1), (2, 0), (2, 1), (12, 0), (27, 0), (33, 0), (33, 1), (34, 0), (36, 1), (42, 1), (44, 0),
+               (67, 1), (68, 1), (70, 0), (73, 1), (74, 0), (76, 1), (84, 0), (87, 1)}
 
 TRACKS = ["Afro Drums", "Afro Bass", "Keys (Rhodes)", "Highlife Guitar", "Marimba Lead", "Pad"]
 DR, BA, KE, GU, LE, PA = range(6)
@@ -88,6 +92,19 @@ def voice(pcs_template, prev, lo=55, hi=74):
             if best is None or cost < best[0]:
                 best = (cost, notes)
     return best[1]
+
+
+def open_voicing(v, root, qual):
+    """Move every note a semitone from the missing third (the singer's note) to the nearest root or fifth."""
+    sung = (root + 4) % 12 if qual == "m" else (root + 3) % 12
+    keep = {root % 12, (root + 7) % 12}
+    out = []
+    for n in v:
+        if (n - sung) % 12 in (1, 11):
+            n = min((p for p in range(n - 6, n + 7) if p % 12 in keep), key=lambda p: (abs(p - n), p))
+        if n not in out:  # a moved note can land on one already there: play it once
+            out.append(n)
+    return sorted(out)
 
 
 def hum(v, spread=6):
@@ -190,6 +207,8 @@ def build(analysis, out_path, target_bpm=None):
                     m.addNote(BA, 0, note, hb + pos, dur, hum(vel, 4))
             v = voice(shape(root, qual), prev_voicing)
             prev_voicing = v
+            if (k, half) in OPEN_THIRDS:
+                v = open_voicing(v, root, qual)
             if "keys" in L:
                 for pos in ((0.5, 1.75) if half == 0 else (0.5, 1.25)):
                     for n in v:
@@ -197,7 +216,7 @@ def build(analysis, out_path, target_bpm=None):
             if "guitar" in L:
                 tones = [n + 12 for n in v]
                 for i, ti in enumerate([0, 2, 1, 3]):
-                    m.addNote(GU, 2, tones[ti], hb + i * 0.5 + 0.25 + SWING * 0.5, 0.2, hum(74 if i % 2 else 64))
+                    m.addNote(GU, 2, tones[ti % len(tones)],hb + i * 0.5 + 0.25 + SWING * 0.5, 0.2, hum(74 if i % 2 else 64))
             if "pad" in L:
                 for n in v:
                     m.addNote(PA, 3, n - 12, hb, 1.95, 56)

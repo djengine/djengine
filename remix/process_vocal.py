@@ -1,14 +1,15 @@
 # Vocal chain for the remix: high-pass, de-mud, presence, compression, gain to a target loudness, limiter.
 # Keeps length and alignment (checked: 0 samples of lag against the raw stem).
-# The target (-23.5 dBFS RMS over the sung parts) put the vocal 3-7 dB over the band in the 89 BPM mix;
-# a fixed gain would not, since a time-stretched stem comes out ~2 dB quieter.
+# A target of -23.5 dBFS RMS over the sung parts put the vocal 3-7 dB over the band; the listener asked
+# for it further forward, so it is 3 dB hotter. A target rather than a fixed gain, since a time-stretched
+# stem comes out ~2 dB quieter.
 # Usage: python3 process_vocal.py <raw vocal wav> <out wav>
 import sys
 import numpy as np
 import soundfile as sf
 from pedalboard import Pedalboard, HighpassFilter, PeakFilter, HighShelfFilter, Compressor, Limiter
 
-TARGET_RMS_DB = -23.5
+TARGET_RMS_DB = -20.5
 
 
 def rms(a):

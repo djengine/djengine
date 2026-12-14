@@ -3,8 +3,8 @@
 
 Usage: mucize_afro_arrangement.py analysis.json out.mid
 analysis.json holds smoothed beat times, downbeat beat-indices and one (root_pc, quality) per half bar.
-MIDI bar 1 is an empty pre-roll; song bar k lands on MIDI bar k+2. The vocal must be padded by
-PREROLL_PAD seconds (printed) so its first downbeat falls on MIDI bar 2.
+Extended mix: negative song bars are a DJ intro, bars past the song an outro. MIDI bar 1 is the first
+intro bar; the vocal must be padded by PREROLL_PAD seconds (printed) to line up.
 """
 import json
 import random
@@ -18,6 +18,8 @@ SWING = 0.035  # late off-16ths, in beats
 
 # (first song bar, last song bar, layers)
 SECTIONS = [
+    (-16, -9, {"drums_light", "shaker"}),
+    (-8, -1, {"drums", "bass", "pad"}),
     (0, 3, {"pad", "guitar", "shaker"}),
     (4, 10, {"pad", "guitar", "drums_light", "bass", "lead"}),
     (11, 11, {"pad", "shaker"}),
@@ -39,8 +41,12 @@ SECTIONS = [
     (79, 87, {"drums", "bass", "keys", "guitar", "pad", "lead_fill"}),
     (88, 89, {"drums_light", "bass", "keys", "pad"}),
     (90, 100, {"drums", "bass", "keys", "guitar", "pad", "lead_fill"}),
-    (101, 102, {"pad", "guitar"}),
+    (101, 108, {"drums", "bass", "keys", "guitar", "pad", "lead"}),
+    (109, 116, {"drums", "bass", "guitar"}),
+    (117, 124, {"drums_light", "shaker"}),
+    (125, 126, {"pad", "guitar"}),
 ]
+CHORUS_LOOP = 34  # song bar where the 8-bar chorus progression starts; reused outside the song
 
 TRACKS = ["Afro Drums", "Afro Bass", "Keys (Rhodes)", "Highlife Guitar", "Marimba Lead", "Pad"]
 DR, BA, KE, GU, LE, PA = range(6)
@@ -91,31 +97,39 @@ def swing(i):
 def build(analysis, out_path):
     beats, downs, chords = analysis["beats"], analysis["downbeats"], analysis["chords"]
     nbars_song = len(downs)
+    first_bar = min(a for a, _, _ in SECTIONS)
     last_bar = max(e for _, e, _ in SECTIONS)
+    offset = -first_bar
     beat0 = (beats[downs[1]] - beats[downs[0]]) / 4
-    pad = 4 * beat0 - beats[downs[0]]
+    pad = 4 * offset * beat0 - beats[downs[0]]
 
     m = MIDIFile(len(TRACKS), file_format=1, adjust_origin=False)
     for t, name in enumerate(TRACKS):
         m.addTrackName(t, 0, name)
     m.addTimeSignature(0, 0, 4, 2, 24)
+    # starting mix: (track, channel, volume CC7, pan CC10); vocal sits on top at unity gain
+    for trk, ch, vol, pan in [(DR, 9, 104, 64), (BA, 0, 98, 64), (KE, 1, 76, 82),
+                              (GU, 2, 70, 42), (LE, 4, 72, 76), (PA, 3, 58, 64)]:
+        m.addControllerEvent(trk, ch, 0, 7, vol)
+        m.addControllerEvent(trk, ch, 0, 10, pan)
 
-    # tempo map: pre-roll bar, then each song bar squeezed/stretched to exactly 4 MIDI beats
+    # tempo map: intro at the song's tempo, then each song bar squeezed/stretched to exactly 4 MIDI beats
     m.addTempo(0, 0, 60 / beat0)
     last = 60 / beat0
-    for k in range(last_bar + 1):
+    for k in range(0, last_bar + 1):
         if k + 1 < nbars_song:
             dur = beats[downs[k + 1]] - beats[downs[k]]
         else:
             dur = 4 * beat0
         bpm = 240 / dur
         if abs(bpm - last) > 0.005:
-            m.addTempo(0, 4 + 4 * k, bpm)
+            m.addTempo(0, 4 * (k + offset), bpm)
             last = bpm
 
     def chord_at(k, half):
-        idx = min(2 * k + half, len(chords) - 1)
-        return chords[idx]
+        if k < 0 or 2 * k + half >= len(chords):
+            k = CHORUS_LOOP + k % 8
+        return chords[2 * k + half]
 
     def d(pitch, t, vel, dur=0.12):
         m.addNote(DR, 9, pitch, t, dur, hum(vel))
@@ -126,14 +140,14 @@ def build(analysis, out_path):
         for k in range(a, e + 1):
             layers_by_bar[k] = layers
 
-    for k in range(last_bar + 1):
+    for k in range(first_bar, last_bar + 1):
         L = layers_by_bar[k]
-        b = 4 + 4 * k
+        b = 4 * (k + offset)
         full, light = "drums" in L, "drums_light" in L
         nxt = layers_by_bar.get(k + 1, set())
-        starts_section = k == 0 or layers_by_bar.get(k - 1) is not L
+        starts_section = k == first_bar or layers_by_bar.get(k - 1) is not L
 
-        if starts_section and (full or light) and k > 0:
+        if starts_section and (full or light) and k > first_bar:
             d(CRASH, b, 100, 1.0)
         if full or light:
             for pos, vel in [(0, 118), (1.75, 78), (2, 110), (2.75, 92)]:
@@ -192,7 +206,7 @@ def build(analysis, out_path):
 
     with open(out_path, "wb") as f:
         m.writeFile(f)
-    return pad, last_bar + 2
+    return pad, last_bar + offset + 1
 
 
 if __name__ == "__main__":
